@@ -25,11 +25,8 @@
 otp_app() -> bunko.
 
 start() ->
-    application:set_env(bunko, bunko_test_repo, config(kura_backend_postgres)),
-    kura_repo_worker:start(?MODULE).
-
-config(Backend) ->
-    #{
+    Backend = kura_backend_postgres,
+    application:set_env(bunko, bunko_test_repo, #{
         dialect => Backend:dialect(),
         pool_module => Backend:pool_module(),
         driver_module => Backend:driver_module(),
@@ -39,7 +36,8 @@ config(Backend) ->
         user => env(~"BUNKO_TEST_DB_USER", ~"postgres"),
         password => env(~"BUNKO_TEST_DB_PASSWORD", ~"root"),
         pool_size => 5
-    }.
+    }),
+    kura_repo_worker:start(?MODULE).
 
 env(Name, Default) ->
     case os:getenv(binary_to_list(Name)) of
