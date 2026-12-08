@@ -86,7 +86,7 @@ Recall the most relevant memories for `Query`.
 
 Options (all optional):
 
-- `limit` - max hits to return (default 5).
+- `limit` - max hits to return (default 5; the pgvector store caps it at 1000).
 - `filter` - a metadata map; only memories whose `metadata` jsonb contains it
   (SQL `@>`) are considered.
 - `max_distance` - drop hits whose cosine distance exceeds this threshold.

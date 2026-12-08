@@ -1,8 +1,7 @@
 -module(bunko_memory_schema).
 -moduledoc """
 The base memory table. The `embedding vector(N)` column and its index are added
-by a separate pgvector migration (kura has no vector type), so they are not
-declared here.
+by a separate pgvector migration, so they are not declared here.
 """.
 
 -behaviour(kura_schema).

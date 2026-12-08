@@ -1,8 +1,12 @@
 -module(bunko_store_pgvector).
 -moduledoc """
 pgvector-backed `m:bunko_store`. Uses the caller's kura repo (`opts.repo`) and
-raw SQL - kura has no `vector` type, so vectors are passed as text literals cast
-to `::vector` and search orders by the `<=>` cosine-distance operator.
+raw SQL. Vectors are bound as parameters in pgvector's text form (`[f1,f2,...]`),
+typed by the server from the `embedding` column, and search orders by the `<=>`
+cosine-distance operator. Every value a query takes is bound as a parameter, so
+the SQL text depends only on the query shape.
+
+`K` and the hybrid `rrf_pool` are capped at 1000 rows.
 
 Opts: `#{repo := module()}` - a kura repo module exporting `query/2`.
 
@@ -26,20 +30,17 @@ The embedding column is `vector(N)` where `N` is `{bunko, embedding_dim}`
 -export([install/1, uninstall/1]).
 
 -ifdef(TEST).
--export([parse_vector/1, vec_literal/1, filter_params/1, expire_clauses/1]).
+-export([parse_vector/1, vec_text/1, filter_params/1, expire_clauses/2]).
 -endif.
+
+-define(MAX_ROWS, 1000).
 
 -spec put(bunko_store:memory(), map()) -> {ok, binary()} | {error, term()}.
 put(#{id := Id, namespace := NS, content := Content, embedding := Vec} = Mem, #{repo := Repo}) ->
     Meta = maps:get(metadata, Mem, undefined),
-    %% The vector is inlined as a literal (pgo cannot bind a `vector`-typed
-    %% parameter); the floats are code-generated, so there is no injection risk.
-    SQL = iolist_to_binary([
-        ~"INSERT INTO bunko_memories (id, namespace, content, embedding, metadata, inserted_at, updated_at) VALUES ($1, $2, $3, ",
-        vec_literal(Vec),
-        ~", $4::jsonb, now(), now()) RETURNING id"
-    ]),
-    case Repo:query(SQL, [Id, NS, Content, meta_json(Meta)]) of
+    SQL =
+        ~"INSERT INTO bunko_memories (id, namespace, content, embedding, metadata, inserted_at, updated_at) VALUES ($1, $2, $3, $4, $5::jsonb, now(), now()) RETURNING id",
+    case Repo:query(SQL, [Id, NS, Content, vec_text(Vec), meta_json(Meta)]) of
         {ok, _} -> {ok, Id};
         {error, _} = Err -> Err
     end.
@@ -51,10 +52,9 @@ search(NS, Vec, K, #{hybrid := true, text := Text} = Query, #{repo := Repo}) whe
 ->
     hybrid_search(NS, Vec, K, Text, Query, Repo);
 search(NS, Vec, K, Query, #{repo := Repo}) ->
-    Lit = vec_literal(Vec),
-    Distance = iolist_to_binary([~"(embedding <=> ", Lit, ~")"]),
-    {FilterClause, FilterParams} = filter_clause(Query, 3),
-    DistClause = distance_clause(Query, Distance),
+    Distance = ~"(embedding <=> $3)",
+    {FilterClause, Filtered} = filter_clause(Query, [NS, rows(K), vec_text(Vec)]),
+    {DistClause, Params} = distance_clause(Query, Distance, Filtered),
     SQL = iolist_to_binary([
         ~"SELECT id, content, metadata, extract(epoch from now() - inserted_at) AS age_seconds, ",
         Distance,
@@ -65,20 +65,20 @@ search(NS, Vec, K, Query, #{repo := Repo}) ->
         Distance,
         ~" LIMIT $2"
     ]),
-    case Repo:query(SQL, [NS, K | FilterParams]) of
+    case Repo:query(SQL, Params) of
         {ok, Rows} -> {ok, [to_hit(R) || R <- Rows]};
         {error, _} = Err -> Err
     end.
 
 %% Reciprocal Rank Fusion of a cosine lane and a tsvector keyword lane: fused
 %% score is the sum over lanes of 1/(rrf_k + rank). Text is bound at $3, the
-%% optional metadata filter at $4 (applied to both lanes).
+%% vector at $4, the optional metadata filter at $5 (applied to both lanes), then
+%% the pool size and rrf_k.
 hybrid_search(NS, Vec, K, Text, Query, Repo) ->
-    Lit = vec_literal(Vec),
-    Distance = iolist_to_binary([~"(embedding <=> ", Lit, ~")"]),
-    RrfK = integer_to_binary(rrf_k(Query)),
-    Pool = integer_to_binary(rrf_pool(Query, K)),
-    {FilterClause, FilterParams} = filter_clause(Query, 4),
+    Distance = ~"(embedding <=> $4)",
+    {FilterClause, Filtered} = filter_clause(Query, [NS, rows(K), Text, vec_text(Vec)]),
+    {Pool, Pooled} = param(rrf_pool(Query, K), Filtered),
+    {RrfK, Params} = param(rrf_k(Query), Pooled),
     SQL = iolist_to_binary([
         ~"WITH vec AS (",
         ~"SELECT id, content, metadata, extract(epoch from now() - inserted_at) AS age_seconds, ",
@@ -103,13 +103,13 @@ hybrid_search(NS, Vec, K, Text, Query, Repo) ->
         ~"coalesce(vec.age_seconds, kw.age_seconds) AS age_seconds, coalesce(vec.distance, 1.0) AS distance, ",
         ~"(coalesce(1.0 / (",
         RrfK,
-        ~" + vec.rnk), 0.0) + coalesce(1.0 / (",
+        ~"::bigint + vec.rnk), 0.0) + coalesce(1.0 / (",
         RrfK,
-        ~" + kw.rnk), 0.0)) AS rrf ",
+        ~"::bigint + kw.rnk), 0.0)) AS rrf ",
         ~"FROM vec FULL OUTER JOIN kw ON vec.id = kw.id ",
         ~"ORDER BY rrf DESC LIMIT $2"
     ]),
-    case Repo:query(SQL, [NS, K, Text | FilterParams]) of
+    case Repo:query(SQL, Params) of
         {ok, Rows} -> {ok, [to_hit(R) || R <- Rows]};
         {error, _} = Err -> Err
     end.
@@ -122,16 +122,22 @@ rrf_k(Query) ->
 
 rrf_pool(Query, K) ->
     case maps:get(rrf_pool, Query, K * 4) of
-        N when is_integer(N), N > 0 -> N;
-        _ -> K * 4
+        N when is_integer(N), N > 0 -> rows(N);
+        _ -> rows(K * 4)
     end.
 
-filter_clause(Query, Pos) ->
+rows(N) -> min(N, ?MAX_ROWS).
+
+param(Value, Params) ->
+    {[$$, integer_to_binary(length(Params) + 1)], Params ++ [Value]}.
+
+filter_clause(Query, Params) ->
     case filter_params(Query) of
         [] ->
-            {~"", []};
-        Params ->
-            {iolist_to_binary([~" AND metadata @> $", integer_to_binary(Pos), ~"::jsonb"]), Params}
+            {~"", Params};
+        [Filter] ->
+            {Ref, Bound} = param(Filter, Params),
+            {[~" AND metadata @> ", Ref, ~"::jsonb"], Bound}
     end.
 
 filter_params(#{filter := Filter}) when is_map(Filter), map_size(Filter) > 0 ->
@@ -139,10 +145,11 @@ filter_params(#{filter := Filter}) when is_map(Filter), map_size(Filter) > 0 ->
 filter_params(_) ->
     [].
 
-distance_clause(#{max_distance := Max}, Distance) when is_number(Max) ->
-    iolist_to_binary([~" AND ", Distance, ~" <= ", float_to_binary(Max * 1.0, [{decimals, 8}])]);
-distance_clause(_, _) ->
-    ~"".
+distance_clause(#{max_distance := Max}, Distance, Params) when is_number(Max) ->
+    {Ref, Bound} = param(Max * 1.0, Params),
+    {[~" AND ", Distance, ~" <= ", Ref, ~"::float8"], Bound};
+distance_clause(_, _, Params) ->
+    {~"", Params}.
 
 -spec delete([binary()], map()) -> ok | {error, term()}.
 delete([], _Opts) ->
@@ -155,40 +162,36 @@ delete(Ids, #{repo := Repo}) ->
 
 -spec expire(binary(), map(), map()) -> {ok, non_neg_integer()} | {error, term()}.
 expire(NS, Expiry, #{repo := Repo}) ->
-    case expire_clauses(Expiry) of
-        [] ->
+    case expire_clauses(Expiry, [NS]) of
+        {[], _} ->
             {ok, 0};
-        Clauses ->
+        {Clauses, Params} ->
             Where = iolist_to_binary(lists:join(~" OR ", Clauses)),
             SQL = iolist_to_binary([
                 ~"DELETE FROM bunko_memories WHERE namespace = $1 AND (",
                 Where,
                 ~") RETURNING id"
             ]),
-            case Repo:query(SQL, [NS]) of
+            case Repo:query(SQL, Params) of
                 {ok, Rows} -> {ok, length(Rows)};
                 {error, _} = Err -> Err
             end
     end.
 
-expire_clauses(Expiry) ->
-    age_clause(Expiry) ++ idle_clause(Expiry).
+expire_clauses(Expiry, Params) ->
+    {Age, Aged} = older(~"inserted_at", maps:get(max_age_seconds, Expiry, undefined), Params),
+    {Idle, Bound} = older(
+        ~"coalesce(last_accessed_at, inserted_at)",
+        maps:get(max_idle_seconds, Expiry, undefined),
+        Aged
+    ),
+    {Age ++ Idle, Bound}.
 
-age_clause(#{max_age_seconds := S}) when is_number(S), S >= 0 ->
-    [iolist_to_binary([~"inserted_at < now() - interval '", secs(S), ~" seconds'"])];
-age_clause(_) ->
-    [].
-
-idle_clause(#{max_idle_seconds := S}) when is_number(S), S >= 0 ->
-    [
-        iolist_to_binary([
-            ~"coalesce(last_accessed_at, inserted_at) < now() - interval '", secs(S), ~" seconds'"
-        ])
-    ];
-idle_clause(_) ->
-    [].
-
-secs(S) -> float_to_binary(S * 1.0, [{decimals, 3}]).
+older(Column, Seconds, Params) when is_number(Seconds), Seconds >= 0 ->
+    {Ref, Bound} = param(Seconds * 1.0, Params),
+    {[iolist_to_binary([Column, ~" < now() - make_interval(secs => ", Ref, ~"::float8)"])], Bound};
+older(_Column, _Seconds, Params) ->
+    {[], Params}.
 
 -spec touch([binary()], map()) -> ok | {error, term()}.
 touch([], _Opts) ->
@@ -277,11 +280,9 @@ to_memory(#{id := Id, namespace := NS, content := Content, metadata := Meta, emb
 
 %% --- vector + json encoding ---
 
-%% A pgvector literal: '[f1,f2,...]'::vector. Inlined into SQL (not a bound
-%% parameter); safe because the floats are code-generated.
-vec_literal(Floats) ->
+vec_text(Floats) ->
     Inner = lists:join($,, [float_to_binary(F * 1.0, [{decimals, 8}]) || F <- Floats]),
-    iolist_to_binary([$', $[, Inner, $], $', "::vector"]).
+    iolist_to_binary([$[, Inner, $]]).
 
 parse_vector(null) ->
     [];

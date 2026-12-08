@@ -10,6 +10,7 @@
     recall_drops_past_max_distance/1,
     recall_reranks_by_recency/1,
     recall_hybrid_finds_keyword_match/1,
+    recall_hybrid_filters_by_metadata/1,
     recall_applies_reranker/1,
     forget_expires_by_age/1,
     forget_respects_idle_and_touch/1,
@@ -30,6 +31,7 @@ all() ->
         recall_drops_past_max_distance,
         recall_reranks_by_recency,
         recall_hybrid_finds_keyword_match,
+        recall_hybrid_filters_by_metadata,
         recall_applies_reranker,
         forget_expires_by_age,
         forget_respects_idle_and_touch,
@@ -39,7 +41,6 @@ all() ->
 
 init_per_suite(Config) ->
     application:set_env(bunko, embedding_dim, 8),
-    {ok, _} = application:ensure_all_started(kura),
     {ok, _} = application:ensure_all_started(kura_postgres),
     ok = bunko_test_repo:start(),
     %% Provision the schema through the public install/1 helper (dogfooding it).
@@ -128,6 +129,18 @@ recall_hybrid_finds_keyword_match(_Config) ->
     ?assert(lists:member(~"the quick brown fox jumps", Contents)),
     [Top | _] = Hits,
     ?assertEqual(~"the quick brown fox jumps", maps:get(content, Top)).
+
+recall_hybrid_filters_by_metadata(_Config) ->
+    Ctx = ctx(~"ns-hybrid-filter"),
+    {ok, _} = bunko:remember(Ctx, ~"the quick brown fox jumps", #{~"kind" => ~"keep"}),
+    {ok, _} = bunko:remember(Ctx, ~"a brown fox sleeps", #{~"kind" => ~"skip"}),
+    {ok, _} = bunko:remember(Ctx, ~"lorem ipsum dolor", #{~"kind" => ~"keep"}),
+    Opts = #{hybrid => true, limit => 5, filter => #{~"kind" => ~"keep"}},
+    {ok, Hits} = bunko:recall(Ctx, ~"brown fox", Opts),
+    Contents = [maps:get(content, H) || H <- Hits],
+    ?assertEqual(~"the quick brown fox jumps", hd(Contents)),
+    ?assertNot(lists:member(~"a brown fox sleeps", Contents)),
+    ?assertEqual(2, length(Contents)).
 
 recall_applies_reranker(_Config) ->
     Ctx = ctx(~"ns-reranker"),
