@@ -24,4 +24,4 @@ a merged ADR - supersede it.
 | [0005](0005-reranker-seam.md) | Reranker seam |
 | [0006](0006-forgetting-decay-ttl.md) | Forgetting: TTL and idle expiry |
 | [0007](0007-batch-and-cached-embedding.md) | Batch and cached embedding |
-| [0008](0008-bound-query-vector.md) | Bind the query vector as a parameter |
+| [0008](0008-bound-query-vector.md) | Bind every query value as a parameter |

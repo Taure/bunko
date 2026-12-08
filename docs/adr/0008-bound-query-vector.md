@@ -32,7 +32,7 @@ pgvector's text form (`[f1,f2,...]`), with no cast: the server types it from the
 
 Every other value is bound too: the metadata filter (`$N::jsonb`),
 `max_distance` (`<= $N::float8`), the row limit, the hybrid pool size
-(`LIMIT $N`) and `rrf_k` (`1.0 / ($N::int + rank)`), and the expiry ages
+(`LIMIT $N`) and `rrf_k` (`1.0 / ($N::bigint + rank)`), and the expiry ages
 (`make_interval(secs => $N::float8)`). Placeholders are numbered in the order
 the values are appended. The SQL text therefore depends only on the query shape:
 hybrid or not, filtered or not, with or without `max_distance`, and which expiry

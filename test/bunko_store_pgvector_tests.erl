@@ -69,7 +69,7 @@ hybrid_search_binds_vector_test() ->
     {SQL, [~"ns", 2, ~"cats", ~"[1.00000000]", ~"{\"k\":\"v\"}", 8, 60]} = captured(),
     ?assertEqual(nomatch, binary:match(SQL, ~"::vector")),
     ?assertMatch({_, _}, binary:match(SQL, ~"LIMIT $6")),
-    ?assertMatch({_, _}, binary:match(SQL, ~"1.0 / ($7::int + vec.rnk)")),
+    ?assertMatch({_, _}, binary:match(SQL, ~"1.0 / ($7::bigint + vec.rnk)")),
     ?assertMatch({_, _}, binary:match(SQL, ~"(embedding <=> $4)")),
     ?assertMatch({_, _}, binary:match(SQL, ~"metadata @> $5::jsonb")),
     ?assertEqual(nomatch, binary:match(SQL, ~"metadata @> $4")).

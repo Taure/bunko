@@ -103,9 +103,9 @@ hybrid_search(NS, Vec, K, Text, Query, Repo) ->
         ~"coalesce(vec.age_seconds, kw.age_seconds) AS age_seconds, coalesce(vec.distance, 1.0) AS distance, ",
         ~"(coalesce(1.0 / (",
         RrfK,
-        ~"::int + vec.rnk), 0.0) + coalesce(1.0 / (",
+        ~"::bigint + vec.rnk), 0.0) + coalesce(1.0 / (",
         RrfK,
-        ~"::int + kw.rnk), 0.0)) AS rrf ",
+        ~"::bigint + kw.rnk), 0.0)) AS rrf ",
         ~"FROM vec FULL OUTER JOIN kw ON vec.id = kw.id ",
         ~"ORDER BY rrf DESC LIMIT $2"
     ]),
@@ -128,7 +128,6 @@ rrf_pool(Query, K) ->
 
 rows(N) -> min(N, ?MAX_ROWS).
 
-%% Append a parameter and return its placeholder.
 param(Value, Params) ->
     {[$$, integer_to_binary(length(Params) + 1)], Params ++ [Value]}.
 
