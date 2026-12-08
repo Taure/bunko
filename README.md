@@ -11,7 +11,9 @@ recall the most relevant memories for a query, and consolidate accumulated
 memories so they don't grow unbounded. It is runtime-agnostic - any BEAM app
 uses it, not just [gakudan](https://github.com/Taure/gakudan).
 
-The store is pgvector-backed (via [kura](https://github.com/Taure/kura)). It
+The store is pgvector-backed (via [kura](https://github.com/Taure/kura)); the
+repo needs [kura_postgres](https://hex.pm/packages/kura_postgres) `~> 2.1`, which
+binds the query vector as a parameter (pgo-based backends cannot). It
 ships no embedding or LLM client: you plug in a `bunko_embedder` and (for
 consolidation) a `bunko_summarizer`, with deterministic stubs for offline tests.
 

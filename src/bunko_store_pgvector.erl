@@ -1,8 +1,9 @@
 -module(bunko_store_pgvector).
 -moduledoc """
 pgvector-backed `m:bunko_store`. Uses the caller's kura repo (`opts.repo`) and
-raw SQL - kura has no `vector` type, so vectors are passed as text literals cast
-to `::vector` and search orders by the `<=>` cosine-distance operator.
+raw SQL. Vectors are bound as parameters in pgvector's text form (`[f1,f2,...]`),
+typed by the server from the `embedding` column, and search orders by the `<=>`
+cosine-distance operator.
 
 Opts: `#{repo := module()}` - a kura repo module exporting `query/2`.
 
@@ -26,20 +27,15 @@ The embedding column is `vector(N)` where `N` is `{bunko, embedding_dim}`
 -export([install/1, uninstall/1]).
 
 -ifdef(TEST).
--export([parse_vector/1, vec_literal/1, filter_params/1, expire_clauses/1]).
+-export([parse_vector/1, vec_text/1, filter_params/1, expire_clauses/1]).
 -endif.
 
 -spec put(bunko_store:memory(), map()) -> {ok, binary()} | {error, term()}.
 put(#{id := Id, namespace := NS, content := Content, embedding := Vec} = Mem, #{repo := Repo}) ->
     Meta = maps:get(metadata, Mem, undefined),
-    %% The vector is inlined as a literal (pgo cannot bind a `vector`-typed
-    %% parameter); the floats are code-generated, so there is no injection risk.
-    SQL = iolist_to_binary([
-        ~"INSERT INTO bunko_memories (id, namespace, content, embedding, metadata, inserted_at, updated_at) VALUES ($1, $2, $3, ",
-        vec_literal(Vec),
-        ~", $4::jsonb, now(), now()) RETURNING id"
-    ]),
-    case Repo:query(SQL, [Id, NS, Content, meta_json(Meta)]) of
+    SQL =
+        ~"INSERT INTO bunko_memories (id, namespace, content, embedding, metadata, inserted_at, updated_at) VALUES ($1, $2, $3, $4, $5::jsonb, now(), now()) RETURNING id",
+    case Repo:query(SQL, [Id, NS, Content, vec_text(Vec), meta_json(Meta)]) of
         {ok, _} -> {ok, Id};
         {error, _} = Err -> Err
     end.
@@ -51,9 +47,8 @@ search(NS, Vec, K, #{hybrid := true, text := Text} = Query, #{repo := Repo}) whe
 ->
     hybrid_search(NS, Vec, K, Text, Query, Repo);
 search(NS, Vec, K, Query, #{repo := Repo}) ->
-    Lit = vec_literal(Vec),
-    Distance = iolist_to_binary([~"(embedding <=> ", Lit, ~")"]),
-    {FilterClause, FilterParams} = filter_clause(Query, 3),
+    Distance = ~"(embedding <=> $3)",
+    {FilterClause, FilterParams} = filter_clause(Query, 4),
     DistClause = distance_clause(Query, Distance),
     SQL = iolist_to_binary([
         ~"SELECT id, content, metadata, extract(epoch from now() - inserted_at) AS age_seconds, ",
@@ -65,20 +60,19 @@ search(NS, Vec, K, Query, #{repo := Repo}) ->
         Distance,
         ~" LIMIT $2"
     ]),
-    case Repo:query(SQL, [NS, K | FilterParams]) of
+    case Repo:query(SQL, [NS, K, vec_text(Vec) | FilterParams]) of
         {ok, Rows} -> {ok, [to_hit(R) || R <- Rows]};
         {error, _} = Err -> Err
     end.
 
 %% Reciprocal Rank Fusion of a cosine lane and a tsvector keyword lane: fused
 %% score is the sum over lanes of 1/(rrf_k + rank). Text is bound at $3, the
-%% optional metadata filter at $4 (applied to both lanes).
+%% vector at $4, the optional metadata filter at $5 (applied to both lanes).
 hybrid_search(NS, Vec, K, Text, Query, Repo) ->
-    Lit = vec_literal(Vec),
-    Distance = iolist_to_binary([~"(embedding <=> ", Lit, ~")"]),
+    Distance = ~"(embedding <=> $4)",
     RrfK = integer_to_binary(rrf_k(Query)),
     Pool = integer_to_binary(rrf_pool(Query, K)),
-    {FilterClause, FilterParams} = filter_clause(Query, 4),
+    {FilterClause, FilterParams} = filter_clause(Query, 5),
     SQL = iolist_to_binary([
         ~"WITH vec AS (",
         ~"SELECT id, content, metadata, extract(epoch from now() - inserted_at) AS age_seconds, ",
@@ -109,7 +103,7 @@ hybrid_search(NS, Vec, K, Text, Query, Repo) ->
         ~"FROM vec FULL OUTER JOIN kw ON vec.id = kw.id ",
         ~"ORDER BY rrf DESC LIMIT $2"
     ]),
-    case Repo:query(SQL, [NS, K, Text | FilterParams]) of
+    case Repo:query(SQL, [NS, K, Text, vec_text(Vec) | FilterParams]) of
         {ok, Rows} -> {ok, [to_hit(R) || R <- Rows]};
         {error, _} = Err -> Err
     end.
@@ -277,11 +271,10 @@ to_memory(#{id := Id, namespace := NS, content := Content, metadata := Meta, emb
 
 %% --- vector + json encoding ---
 
-%% A pgvector literal: '[f1,f2,...]'::vector. Inlined into SQL (not a bound
-%% parameter); safe because the floats are code-generated.
-vec_literal(Floats) ->
+%% pgvector's text form, bound as a parameter: `[f1,f2,...]`.
+vec_text(Floats) ->
     Inner = lists:join($,, [float_to_binary(F * 1.0, [{decimals, 8}]) || F <- Floats]),
-    iolist_to_binary([$', $[, Inner, $], $', "::vector"]).
+    iolist_to_binary([$[, Inner, $]]).
 
 parse_vector(null) ->
     [];
