@@ -39,7 +39,6 @@ all() ->
 
 init_per_suite(Config) ->
     application:set_env(bunko, embedding_dim, 8),
-    {ok, _} = application:ensure_all_started(kura),
     {ok, _} = application:ensure_all_started(kura_postgres),
     ok = bunko_test_repo:start(),
     %% Provision the schema through the public install/1 helper (dogfooding it).

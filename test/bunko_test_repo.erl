@@ -25,20 +25,21 @@
 otp_app() -> bunko.
 
 start() ->
-    application:set_env(pg_types, uuid_format, string),
-    application:set_env(kura, dialect, kura_dialect_pg),
-    application:set_env(bunko, bunko_test_repo, #{
-        pool => bunko_test_repo,
-        pool_module => kura_pool_pgo,
-        driver_module => kura_driver_pgo,
+    application:set_env(bunko, bunko_test_repo, config(kura_backend_postgres)),
+    kura_repo_worker:start(?MODULE).
+
+config(Backend) ->
+    #{
+        dialect => Backend:dialect(),
+        pool_module => Backend:pool_module(),
+        driver_module => Backend:driver_module(),
         database => env(~"BUNKO_TEST_DB", ~"bunko_test"),
-        hostname => env(~"BUNKO_TEST_DB_HOST", ~"localhost"),
+        host => env(~"BUNKO_TEST_DB_HOST", ~"localhost"),
         port => env_int(~"BUNKO_TEST_DB_PORT", 5557),
-        username => env(~"BUNKO_TEST_DB_USER", ~"postgres"),
+        user => env(~"BUNKO_TEST_DB_USER", ~"postgres"),
         password => env(~"BUNKO_TEST_DB_PASSWORD", ~"root"),
         pool_size => 5
-    }),
-    kura_repo_worker:start(?MODULE).
+    }.
 
 env(Name, Default) ->
     case os:getenv(binary_to_list(Name)) of
