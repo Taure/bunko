@@ -26,11 +26,11 @@ The embedding column is `vector(N)` where `N` is `{bunko, embedding_dim}`
 """.
 -behaviour(bunko_store).
 
--export([put/2, search/5, delete/2, all/2, expire/3, touch/2]).
+-export([put/2, search/5, delete/2, all/2, all/3, expire/3, touch/2]).
 -export([install/1, uninstall/1]).
 
 -ifdef(TEST).
--export([parse_vector/1, vec_text/1, filter_params/1, expire_clauses/2]).
+-export([parse_vector/1, vec_text/1, filter_params/1, expire_clauses/2, list_sql/2]).
 -endif.
 
 -define(MAX_ROWS, 1000).
@@ -165,12 +165,15 @@ expire(NS, Expiry, #{repo := Repo}) ->
     case expire_clauses(Expiry, [NS]) of
         {[], _} ->
             {ok, 0};
-        {Clauses, Params} ->
+        {Clauses, Aged} ->
             Where = iolist_to_binary(lists:join(~" OR ", Clauses)),
+            {FilterClause, Params} = filter_clause(Expiry, Aged),
             SQL = iolist_to_binary([
                 ~"DELETE FROM bunko_memories WHERE namespace = $1 AND (",
                 Where,
-                ~") RETURNING id"
+                ~")",
+                FilterClause,
+                ~" RETURNING id"
             ]),
             case Repo:query(SQL, Params) of
                 {ok, Rows} -> {ok, length(Rows)};
@@ -211,6 +214,39 @@ all(NS, #{repo := Repo}) ->
         {ok, Rows} -> {ok, [to_memory(R) || R <- Rows]};
         {error, _} = Err -> Err
     end.
+
+-spec all(binary(), bunko_store:list_query(), map()) ->
+    {ok, [bunko_store:memory()]} | {error, term()}.
+all(NS, Query, #{repo := Repo}) ->
+    {SQL, Params} = list_sql(Query, [NS]),
+    case Repo:query(SQL, Params) of
+        {ok, Rows} -> {ok, [to_memory(R) || R <- Rows]};
+        {error, _} = Err -> Err
+    end.
+
+list_sql(Query, Params) ->
+    Embedding =
+        case maps:get(embedding, Query, true) of
+            false -> ~"NULL::text";
+            _ -> ~"embedding::text"
+        end,
+    {FilterClause, Filtered} = filter_clause(Query, Params),
+    {AgeClause, Bound} = newer(maps:get(max_age_seconds, Query, undefined), Filtered),
+    SQL = iolist_to_binary([
+        ~"SELECT id, namespace, content, metadata, ",
+        Embedding,
+        ~" AS embedding FROM bunko_memories WHERE namespace = $1",
+        FilterClause,
+        AgeClause,
+        ~" ORDER BY inserted_at DESC, id"
+    ]),
+    {SQL, Bound}.
+
+newer(Seconds, Params) when is_number(Seconds), Seconds >= 0 ->
+    {Ref, Bound} = param(Seconds * 1.0, Params),
+    {[~" AND inserted_at >= now() - make_interval(secs => ", Ref, ~"::float8)"], Bound};
+newer(_Seconds, Params) ->
+    {~"", Params}.
 
 %% --- schema install ---
 
