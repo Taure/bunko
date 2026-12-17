@@ -185,11 +185,22 @@ Forget (delete) memories in the namespace that have expired. `Expiry` is a map:
 
 - `filter` - only delete memories whose metadata contains this map, so one kind
   of memory can expire while others in the namespace are kept. It narrows the
-  two windows above and deletes nothing on its own.
+  two windows above and deletes nothing on its own. A `filter` that is not a
+  non-empty map is `{error, bad_filter}`, and nothing is deleted.
 
 Either, both, or neither window may be set (neither deletes nothing). Returns the count
 removed. Besides bounding unbounded growth, age-based expiry is a safety control:
 it caps how long a poisoned or stale memory can survive.
+
+A filtered sweep is a retention policy, not that cap. Metadata is written with
+the memory, so a poisoned memory can carry whatever `kind` a filtered sweep skips.
+Keep an unfiltered sweep alongside any filtered one, so every memory has a
+ceiling:
+
+```erlang
+{ok, _} = bunko:forget(Ctx, #{max_age_seconds => 14 * 86400, filter => #{~"kind" => ~"scan"}}),
+{ok, _} = bunko:forget(Ctx, #{max_age_seconds => 365 * 86400}).
+```
 """.
 -spec forget(context(), map()) -> {ok, non_neg_integer()} | {error, term()}.
 forget(Ctx, Expiry) ->

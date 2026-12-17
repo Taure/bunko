@@ -89,14 +89,25 @@ List memories in `Namespace` that match `Query`, newest first:
 - `embedding` - load each memory's embedding (default `true`). With `false`,
   `embedding` is `[]`, which saves reading and parsing every vector.
 
-An empty query lists the whole namespace, like `all/2`.
+An empty query, or an empty `filter`, lists the whole namespace, like `all/2`.
+A `filter` that is not a map is `{error, bad_filter}`.
 """.
--spec all(ref(), binary(), list_query()) -> {ok, [memory()]} | {error, term()}.
+-spec all(ref(), binary(), map()) -> {ok, [memory()]} | {error, term()}.
+all(_Ref, _Namespace, #{filter := Filter}) when not is_map(Filter) ->
+    {error, bad_filter};
 all(Ref, Namespace, Query) ->
     {Mod, Opts} = resolve(Ref),
     Mod:all(Namespace, Query, Opts).
 
+-doc """
+Delete expired memories in `Namespace`; see `bunko:forget/2` for `Expiry`. A
+`filter` that is present must be a non-empty map, or the call is
+`{error, bad_filter}` and nothing is deleted: a filter that was meant to narrow a
+delete must never be dropped and widen it to the whole namespace.
+""".
 -spec expire(ref(), binary(), map()) -> {ok, non_neg_integer()} | {error, term()}.
+expire(_Ref, _Namespace, #{filter := Filter}) when not is_map(Filter); map_size(Filter) =:= 0 ->
+    {error, bad_filter};
 expire(Ref, Namespace, Expiry) ->
     {Mod, Opts} = resolve(Ref),
     Mod:expire(Namespace, Expiry, Opts).

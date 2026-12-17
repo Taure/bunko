@@ -24,12 +24,21 @@ cannot expire one without the other.
   `filter` (the same metadata containment filter as `search/5`), `max_age_seconds`
   (by `inserted_at`), and `embedding` (default `true`; `false` returns `[]` and
   never reads the vector). Results are newest first. `all/2` is unchanged.
-- **`expire/3` honours `filter`.** It narrows the age and idle windows; on its own
-  it deletes nothing, so a filter can never widen a delete.
+- **`expire/3` honours `filter`.** It narrows the age and idle windows, and on its
+  own deletes nothing. A `filter` that is present but not a non-empty map is
+  `{error, bad_filter}` and deletes nothing; it is never dropped, because a
+  dropped filter would widen the delete to the whole namespace. `all/3` rejects a
+  `filter` that is not a map the same way, and reads an empty one as no filter.
 - Every value is bound as a parameter ([ADR 0008](0008-bound-query-vector.md)).
 
 ## Consequences
 
 - A consumer reads only the rows it needs, in the database, without vectors.
 - One kind can expire while another in the same namespace is kept.
+- **A filtered sweep is a retention policy, not ADR 0006's safety cap.** Metadata
+  is written with the memory, so a poisoned memory can carry whatever `kind` a
+  filtered sweep skips, and would then live for ever and show up in that kind's
+  listings. A consumer that uses filtered sweeps keeps an unfiltered sweep with a
+  ceiling age alongside them. Keeping a kind for ever deliberately removes the cap
+  for it, and means trusting whatever writes `kind`.
 - Stores that do not implement `all/3` are still valid; calling it on them fails.

@@ -15,6 +15,8 @@
     forget_expires_by_age/1,
     forget_respects_idle_and_touch/1,
     forget_filters_by_metadata/1,
+    forget_refuses_bad_filter/1,
+    list_refuses_bad_filter/1,
     list_filters_by_kind_and_age/1,
     list_skips_embeddings/1,
     remember_many_batches/1,
@@ -39,6 +41,8 @@ all() ->
         forget_expires_by_age,
         forget_respects_idle_and_touch,
         forget_filters_by_metadata,
+        forget_refuses_bad_filter,
+        list_refuses_bad_filter,
         list_filters_by_kind_and_age,
         list_skips_embeddings,
         remember_many_batches,
@@ -191,6 +195,28 @@ forget_filters_by_metadata(_Config) ->
     ?assertEqual(~"old post", maps:get(content, Kept)),
     {ok, None} = bunko:forget(Ctx, #{filter => #{~"kind" => ~"post"}}),
     ?assertEqual(0, None).
+
+forget_refuses_bad_filter(_Config) ->
+    Ctx = ctx(~"ns-forget-bad"),
+    {ok, _} = bunko:remember(Ctx, ~"a post to keep", #{~"kind" => ~"post"}),
+    Bad = [[{~"kind", ~"scan"}], ~"{\"kind\":\"scan\"}", #{}],
+    [
+        ?assertEqual(
+            {error, bad_filter}, bunko:forget(Ctx, #{max_age_seconds => 0, filter => Filter})
+        )
+     || Filter <- Bad
+    ],
+    {ok, [Kept]} = bunko_store:all(store(), ~"ns-forget-bad"),
+    ?assertEqual(~"a post to keep", maps:get(content, Kept)).
+
+list_refuses_bad_filter(_Config) ->
+    Ctx = ctx(~"ns-list-bad"),
+    {ok, _} = bunko:remember(Ctx, ~"a scan", #{~"kind" => ~"scan"}),
+    ?assertEqual(
+        {error, bad_filter},
+        bunko_store:all(store(), ~"ns-list-bad", #{filter => [{~"kind", ~"post"}]})
+    ),
+    {ok, [_]} = bunko_store:all(store(), ~"ns-list-bad", #{filter => #{}}).
 
 list_filters_by_kind_and_age(_Config) ->
     Ctx = ctx(~"ns-list"),
