@@ -14,6 +14,9 @@
     recall_applies_reranker/1,
     forget_expires_by_age/1,
     forget_respects_idle_and_touch/1,
+    forget_filters_by_metadata/1,
+    list_filters_by_kind_and_age/1,
+    list_skips_embeddings/1,
     remember_many_batches/1,
     consolidate_merges_similar/1
 ]).
@@ -35,6 +38,9 @@ all() ->
         recall_applies_reranker,
         forget_expires_by_age,
         forget_respects_idle_and_touch,
+        forget_filters_by_metadata,
+        list_filters_by_kind_and_age,
+        list_skips_embeddings,
         remember_many_batches,
         consolidate_merges_similar
     ].
@@ -174,6 +180,43 @@ forget_respects_idle_and_touch(_Config) ->
     ?assertEqual(1, length(All)),
     [Survivor] = All,
     ?assertEqual(~"fresh memory text", maps:get(content, Survivor)).
+
+forget_filters_by_metadata(_Config) ->
+    Ctx = ctx(~"ns-forget-filter"),
+    {ok, _} = bunko:remember(Ctx, ~"old scan item", #{~"kind" => ~"scan"}),
+    {ok, _} = bunko:remember(Ctx, ~"old post", #{~"kind" => ~"post"}),
+    {ok, Removed} = bunko:forget(Ctx, #{max_age_seconds => 0, filter => #{~"kind" => ~"scan"}}),
+    ?assertEqual(1, Removed),
+    {ok, [Kept]} = bunko_store:all(store(), ~"ns-forget-filter"),
+    ?assertEqual(~"old post", maps:get(content, Kept)),
+    {ok, None} = bunko:forget(Ctx, #{filter => #{~"kind" => ~"post"}}),
+    ?assertEqual(0, None).
+
+list_filters_by_kind_and_age(_Config) ->
+    Ctx = ctx(~"ns-list"),
+    {ok, _} = bunko:remember(Ctx, ~"first scan", #{~"kind" => ~"scan"}),
+    {ok, _} = bunko:remember(Ctx, ~"a post", #{~"kind" => ~"post"}),
+    {ok, _} = bunko:remember(Ctx, ~"second scan", #{~"kind" => ~"scan"}),
+    {ok, Scans} = bunko_store:all(store(), ~"ns-list", #{filter => #{~"kind" => ~"scan"}}),
+    ?assertEqual([~"second scan", ~"first scan"], [maps:get(content, M) || M <- Scans]),
+    {ok, Everything} = bunko_store:all(store(), ~"ns-list", #{}),
+    ?assertEqual(3, length(Everything)),
+    {ok, Recent} = bunko_store:all(store(), ~"ns-list", #{max_age_seconds => 3600}),
+    ?assertEqual(3, length(Recent)),
+    timer:sleep(1100),
+    {ok, Fresh} = bunko_store:all(store(), ~"ns-list", #{max_age_seconds => 1}),
+    ?assertEqual([], Fresh),
+    {ok, Other} = bunko_store:all(store(), ~"ns-other", #{}),
+    ?assertEqual([], Other).
+
+list_skips_embeddings(_Config) ->
+    Ctx = ctx(~"ns-list-embedding"),
+    {ok, _} = bunko:remember(Ctx, ~"some fact", #{}),
+    {ok, [WithVector]} = bunko_store:all(store(), ~"ns-list-embedding", #{}),
+    ?assertEqual(8, length(maps:get(embedding, WithVector))),
+    {ok, [Without]} = bunko_store:all(store(), ~"ns-list-embedding", #{embedding => false}),
+    ?assertEqual([], maps:get(embedding, Without)),
+    ?assertEqual(~"some fact", maps:get(content, Without)).
 
 remember_many_batches(_Config) ->
     Ctx = ctx(~"ns-batch"),

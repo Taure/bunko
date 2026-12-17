@@ -112,3 +112,24 @@ captured() ->
         {query, SQL, Params} -> {SQL, Params}
     after 0 -> error(no_query)
     end.
+
+list_sql_plain_test() ->
+    {SQL, Params} = bunko_store_pgvector:list_sql(#{}, [~"ns"]),
+    ?assertEqual([~"ns"], Params),
+    ?assertMatch({_, _}, binary:match(SQL, ~"embedding::text AS embedding")),
+    ?assertEqual(nomatch, binary:match(SQL, ~"metadata @>")),
+    ?assertEqual(nomatch, binary:match(SQL, ~"make_interval")).
+
+list_sql_filter_and_age_test() ->
+    {SQL, [~"ns", Json, 60.0]} = bunko_store_pgvector:list_sql(
+        #{filter => #{~"kind" => ~"post"}, max_age_seconds => 60, embedding => false},
+        [~"ns"]
+    ),
+    ?assertEqual(#{~"kind" => ~"post"}, json:decode(Json)),
+    ?assertMatch({_, _}, binary:match(SQL, ~"metadata @> $2::jsonb")),
+    ?assertMatch({_, _}, binary:match(SQL, ~"make_interval(secs => $3::float8)")),
+    ?assertMatch({_, _}, binary:match(SQL, ~"NULL::text AS embedding")).
+
+list_sql_ignores_bad_age_test() ->
+    {SQL, [~"ns"]} = bunko_store_pgvector:list_sql(#{max_age_seconds => -5}, [~"ns"]),
+    ?assertEqual(nomatch, binary:match(SQL, ~"make_interval")).

@@ -183,7 +183,11 @@ Forget (delete) memories in the namespace that have expired. `Expiry` is a map:
   `last_accessed_at`, falling back to `inserted_at` when never touched; see the
   `touch` option of `recall/3`).
 
-Either, both, or neither may be set (neither deletes nothing). Returns the count
+- `filter` - only delete memories whose metadata contains this map, so one kind
+  of memory can expire while others in the namespace are kept. It narrows the
+  two windows above and deletes nothing on its own.
+
+Either, both, or neither window may be set (neither deletes nothing). Returns the count
 removed. Besides bounding unbounded growth, age-based expiry is a safety control:
 it caps how long a poisoned or stale memory can survive.
 """.
