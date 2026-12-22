@@ -27,11 +27,13 @@ Weights and the half-life come from the options map (`alpha`, `beta`, `gamma`,
 
 -define(DEFAULT_HALF_LIFE, 604800.0).
 
+-doc "Score every hit and sort them by `score`, highest first.".
 -spec rerank([bunko_store:hit()], map()) -> [bunko_store:hit()].
 rerank(Hits, Opts) ->
     Scored = [H#{score => score(H, Opts)} || H <- Hits],
     lists:sort(fun(A, B) -> maps:get(score, A) >= maps:get(score, B) end, Scored).
 
+-doc "The weighted recency, importance and similarity score of one hit.".
 -spec score(bunko_store:hit(), map()) -> float().
 score(Hit, Opts) ->
     Alpha = weight(alpha, Opts, 0.2),

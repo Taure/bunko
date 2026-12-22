@@ -17,6 +17,7 @@ leave caching off. The table survives for the lifetime of the node.
 
 -define(TABLE, bunko_embed_cache).
 
+-doc "The cached vector for `Content` embedded by `Mod` with `Opts`, or `miss`.".
 -spec get(module(), map(), binary()) -> {ok, [float()]} | miss.
 get(Mod, Opts, Content) ->
     ensure_table(),
@@ -25,6 +26,7 @@ get(Mod, Opts, Content) ->
         [] -> miss
     end.
 
+-doc "Cache `Vector` as the embedding of `Content` by `Mod` with `Opts`.".
 -spec put(module(), map(), binary(), [float()]) -> ok.
 put(Mod, Opts, Content, Vector) ->
     ensure_table(),

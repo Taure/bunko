@@ -8,6 +8,7 @@ scorer (`m:bunko_score`). Deterministic, no model. Options (`alpha`, `beta`,
 
 -export([rerank/3]).
 
+-doc false.
 -spec rerank(binary(), [bunko_store:hit()], map()) -> {ok, [bunko_store:hit()]}.
 rerank(_Query, Hits, Opts) ->
     {ok, bunko_score:rerank(Hits, Opts)}.
