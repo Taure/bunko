@@ -9,6 +9,7 @@ same way.
 
 -export([rerank/3]).
 
+-doc false.
 -spec rerank(binary(), [bunko_store:hit()], map()) -> {ok, [bunko_store:hit()]}.
 rerank(Query, Hits, _Opts) ->
     Tokens = [T || T <- binary:split(Query, ~" ", [global]), T =/= <<>>],

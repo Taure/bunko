@@ -8,11 +8,13 @@ text always yields the same vector, so exact-match recall is deterministic.
 
 -export([embed/2, embed_many/2]).
 
+-doc false.
 -spec embed(binary(), map()) -> {ok, [float()]}.
 embed(Text, Opts) ->
     Dim = maps:get(dim, Opts, application:get_env(bunko, embedding_dim, 1536)),
     {ok, [component(Text, I) || I <- lists:seq(1, Dim)]}.
 
+-doc false.
 -spec embed_many([binary()], map()) -> {ok, [[float()]]}.
 embed_many(Texts, Opts) ->
     {ok, [

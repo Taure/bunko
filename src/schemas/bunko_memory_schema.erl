@@ -10,8 +10,10 @@ by a separate pgvector migration, so they are not declared here.
 
 -export([table/0, fields/0]).
 
+-doc false.
 table() -> ~"bunko_memories".
 
+-doc false.
 fields() ->
     [
         #kura_field{name = id, type = string, primary_key = true, nullable = false},
