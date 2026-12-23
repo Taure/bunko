@@ -10,10 +10,7 @@ embed(Text, _Opts) ->
 
 calls() ->
     ensure(),
-    case ets:lookup(?MODULE, calls) of
-        [{calls, N}] -> N;
-        [] -> 0
-    end.
+    ets:lookup_element(?MODULE, calls, 2, 0).
 
 reset() ->
     ensure(),
