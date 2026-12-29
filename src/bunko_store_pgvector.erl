@@ -35,6 +35,10 @@ The embedding column is `vector(N)` where `N` is `{bunko, embedding_dim}`
 
 -define(MAX_ROWS, 1000).
 
+-doc """
+Insert a memory row, binding the embedding in pgvector text form and metadata as
+jsonb. The memory's `id` is used as the primary key.
+""".
 -spec put(bunko_store:memory(), map()) -> {ok, binary()} | {error, term()}.
 put(#{id := Id, namespace := NS, content := Content, embedding := Vec} = Mem, #{repo := Repo}) ->
     Meta = maps:get(metadata, Mem, undefined),
@@ -45,6 +49,12 @@ put(#{id := Id, namespace := NS, content := Content, embedding := Vec} = Mem, #{
         {error, _} = Err -> Err
     end.
 
+-doc """
+Run a cosine top-k search in `Namespace`; with `hybrid => true` and a binary
+`text`, fuse the cosine lane with a full-text keyword lane via Reciprocal Rank
+Fusion. The optional metadata `filter` and `max_distance` threshold apply to
+both lanes. `K` and the hybrid `rrf_pool` are capped at 1000 rows.
+""".
 -spec search(binary(), [float()], pos_integer(), bunko_store:query(), map()) ->
     {ok, [bunko_store:hit()]} | {error, term()}.
 search(NS, Vec, K, #{hybrid := true, text := Text} = Query, #{repo := Repo}) when
@@ -140,6 +150,10 @@ filter_clause(Query, Params) ->
             {[~" AND metadata @> ", Ref, ~"::jsonb"], Bound}
     end.
 
+-doc """
+Return a non-empty metadata `filter` from a query map as a single JSON-encoded
+parameter, or `[]` when there is none or it is empty.
+""".
 filter_params(#{filter := Filter}) when is_map(Filter), map_size(Filter) > 0 ->
     [iolist_to_binary(json:encode(Filter))];
 filter_params(_) ->
@@ -151,6 +165,7 @@ distance_clause(#{max_distance := Max}, Distance, Params) when is_number(Max) ->
 distance_clause(_, _, Params) ->
     {~"", Params}.
 
+-doc "Delete rows whose id is in `Ids`. An empty list is a no-op.".
 -spec delete([binary()], map()) -> ok | {error, term()}.
 delete([], _Opts) ->
     ok;
@@ -160,6 +175,11 @@ delete(Ids, #{repo := Repo}) ->
         {error, _} = Err -> Err
     end.
 
+-doc """
+Delete memories in `Namespace` that match any expiry bound in `Expiry`
+(`max_age_seconds` or `max_idle_seconds`), optionally narrowed by a metadata
+`filter`, and return how many rows were deleted.
+""".
 -spec expire(binary(), map(), map()) -> {ok, non_neg_integer()} | {error, term()}.
 expire(NS, Expiry, #{repo := Repo}) ->
     case expire_clauses(Expiry, [NS]) of
@@ -181,6 +201,10 @@ expire(NS, Expiry, #{repo := Repo}) ->
             end
     end.
 
+-doc """
+Build the expiry predicates and bound parameters for `Expiry`, appending to
+`Params`. Returns `{Clauses, Bound}` with no clauses when no bound is set.
+""".
 expire_clauses(Expiry, Params) ->
     {Age, Aged} = older(~"inserted_at", maps:get(max_age_seconds, Expiry, undefined), Params),
     {Idle, Bound} = older(
@@ -196,6 +220,7 @@ older(Column, Seconds, Params) when is_number(Seconds), Seconds >= 0 ->
 older(_Column, _Seconds, Params) ->
     {[], Params}.
 
+-doc "Set `last_accessed_at` to now for rows whose id is in `Ids`; an empty list is a no-op.".
 -spec touch([binary()], map()) -> ok | {error, term()}.
 touch([], _Opts) ->
     ok;
@@ -206,6 +231,7 @@ touch(Ids, #{repo := Repo}) ->
         {error, _} = Err -> Err
     end.
 
+-doc "Return every memory in `Namespace`, including its parsed embedding.".
 -spec all(binary(), map()) -> {ok, [bunko_store:memory()]} | {error, term()}.
 all(NS, #{repo := Repo}) ->
     SQL =
@@ -215,6 +241,11 @@ all(NS, #{repo := Repo}) ->
         {error, _} = Err -> Err
     end.
 
+-doc """
+Return memories in `Namespace` matching `list_query`, newest first. An empty
+filter and no age bound lists the whole namespace; `embedding => false` leaves
+each memory's `embedding` as `[]` and skips reading and parsing the vectors.
+""".
 -spec all(binary(), bunko_store:list_query(), map()) ->
     {ok, [bunko_store:memory()]} | {error, term()}.
 all(NS, Query, #{repo := Repo}) ->
@@ -224,6 +255,10 @@ all(NS, Query, #{repo := Repo}) ->
         {error, _} = Err -> Err
     end.
 
+-doc """
+Build the SELECT and bound parameters for `all/3`. Selects the embedding as
+text, or `NULL` when `embedding => false`.
+""".
 list_sql(Query, Params) ->
     Embedding =
         case maps:get(embedding, Query, true) of
@@ -316,10 +351,18 @@ to_memory(#{id := Id, namespace := NS, content := Content, metadata := Meta, emb
 
 %% --- vector + json encoding ---
 
+-doc """
+Render floats as pgvector's text input form (`[f1,f2,...]`), rounded to 8
+decimals.
+""".
 vec_text(Floats) ->
     Inner = lists:join($,, [float_to_binary(F * 1.0, [{decimals, 8}]) || F <- Floats]),
     iolist_to_binary([$[, Inner, $]]).
 
+-doc """
+Parse pgvector's text form (`[f1,f2,...]`) into a list of floats. `null`,
+`undefined`, or any non-binary yields `[]`, as does an empty vector.
+""".
 parse_vector(null) ->
     [];
 parse_vector(undefined) ->

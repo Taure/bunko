@@ -60,22 +60,41 @@ read the whole namespace.
 
 -optional_callbacks([all/3, expire/3, touch/2]).
 
+-doc """
+Store a memory map and return its id. The memory carries `id`, `namespace`,
+`content`, `embedding`, and optional `metadata`; the store may generate its own
+id instead of keeping the one given.
+""".
 -spec put(ref(), memory()) -> {ok, binary()} | {error, term()}.
 put(Ref, Memory) ->
     {Mod, Opts} = resolve(Ref),
     Mod:put(Memory, Opts).
 
+-doc """
+Return up to `K` memories in `Namespace` closest to `Vector`, ordered by cosine
+distance. `Query` holds the per-call options: a metadata containment `filter`, a
+`max_distance` threshold, and the hybrid keyword options (`hybrid`, `text`,
+`rrf_k`, `rrf_pool`). Stores may cap `K`; the pgvector store caps it at 1000.
+""".
 -spec search(ref(), binary(), [float()], pos_integer(), query()) ->
     {ok, [hit()]} | {error, term()}.
 search(Ref, Namespace, Vector, K, Query) ->
     {Mod, Opts} = resolve(Ref),
     Mod:search(Namespace, Vector, K, Query, Opts).
 
+-doc """
+Delete the memories with the given ids. Ids that do not exist are ignored, and an
+empty list is a no-op.
+""".
 -spec delete(ref(), [binary()]) -> ok | {error, term()}.
 delete(Ref, Ids) ->
     {Mod, Opts} = resolve(Ref),
     Mod:delete(Ids, Opts).
 
+-doc """
+List every memory in `Namespace`, newest first, including its embedding. To
+narrow or skip embeddings, use `all/3`.
+""".
 -spec all(ref(), binary()) -> {ok, [memory()]} | {error, term()}.
 all(Ref, Namespace) ->
     {Mod, Opts} = resolve(Ref),
